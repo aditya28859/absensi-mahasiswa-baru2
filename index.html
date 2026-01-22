@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<title>Absensi Mahasiswa</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+
+<style>
+*{box-sizing:border-box;font-family:Arial}
+body{
+margin:0;height:100vh;
+display:flex;align-items:center;justify-content:center;
+background:linear-gradient(135deg,#667eea,#764ba2)
+}
+.card{
+background:#fff;width:480px;padding:20px;border-radius:12px;
+box-shadow:0 10px 30px rgba(0,0,0,.2);text-align:center
+}
+input,button{width:100%;padding:10px;margin:6px 0;border-radius:6px}
+button{border:none;cursor:pointer;font-weight:bold;background:#667eea;color:#fff}
+.error{color:#e74c3c}
+.success{color:#2ecc71}
+video{width:100%;border-radius:8px;margin-bottom:8px}
+table{width:100%;border-collapse:collapse;font-size:12px;margin-top:10px}
+th,td{border:1px solid #ccc;padding:5px}
+th{background:#667eea;color:#fff}
+img{width:80px;border-radius:6px}
+.stat{background:#f1f1f1;padding:8px;border-radius:6px;margin-bottom:10px;font-size:13px}
+</style>
+</head>
+<body>
+
+<!-- LOGIN -->
+<div class="card" id="loginCard">
+<h3>Login</h3>
+<input id="user" placeholder="NIM / admin">
+<input id="pass" type="password" placeholder="Password">
+<button onclick="doLogin()">Login</button>
+<div id="msg"></div>
+</div>
+
+<!-- MAHASISWA -->
+<div class="card" id="mhsCard" style="display:none">
+<h3 id="welcome"></h3>
+<video id="video" autoplay playsinline></video>
+<button onclick="ambilFoto()">Ambil Foto</button>
+<button onclick="absen()">Absen</button>
+<div id="info"></div>
+<button onclick="logout()">Logout</button>
+</div>
+
+<!-- ADMIN -->
+<div class="card" id="adminCard" style="display:none">
+<h3>Admin Panel</h3>
+
+<h4>Filter Tanggal</h4>
+<input type="date" id="filterTanggal" onchange="updateGrafikPerTanggal()">
+
+<canvas id="grafikAbsensiPerTanggal"></canvas>
+<div id="rekap"></div>
+
+<button onclick="logout()">Logout</button>
+</div>
+
+<canvas id="canvas" style="display:none"></canvas>
+
+<script>
+/* ===== KONFIGURASI KAMPUS ===== */
+const KAMPUS_LAT = -6.417959472534707;
+const KAMPUS_LON = 107.46951019567409;
+const RADIUS_KAMPUS = 100000;
+
+/* ===== DATA MAHASISWA ===== */
+const mahasiswa = [
+ {nim:"2023001",nama:"Aditya",pass:"123"},
+ {nim:"2023002",nama:"Budi",pass:"123"},
+ {nim:"2023050",nama:"Selvi Cantik",pass:"123"},
+ {nim:"99887766",nama:"KING DEA APRIZAL",pass:"123"},
+ {nim:"2563316004",nama:"Dina Nurdyana Rosa",pass:"123"},
+ {nim:"2563316029",nama:"Pak Roni",pass:"123"},
+ {nim:"2563316006",nama:"Fahis Sofhal Jamil",pass:"123"}
+];
+
+const ADMIN = {user:"admin",pass:"admin123"};
+let foto = "";
+
+/* ===== FIREBASE ===== */
+firebase.initializeApp({
+ apiKey:"AIzaSyA0vi3En3QvGAttve36Agd-tu8ssLFGQeU",
+ authDomain:"absen-mahasiswa-logistik.firebaseapp.com",
+ databaseURL:"https://absen-mahasiswa-logistik-default-rtdb.asia-southeast1.firebasedatabase.app",
+ projectId:"absen-mahasiswa-logistik"
+});
+const db = firebase.database();
+
+/* ===== UTIL WAKTU ===== */
+function tanggalHariIni(){
+ return new Date().toISOString().split("T")[0];
+}
+function jamSekarang(){
+ return new Date().toLocaleTimeString("id-ID");
+}
+
+/* ===== HITUNG JARAK ===== */
+function hitungJarak(a,b,c,d){
+ const R=6371000;
+ const dLat=(c-a)*Math.PI/180;
+ const dLon=(d-b)*Math.PI/180;
+ const x=Math.sin(dLat/2)**2+
+ Math.cos(a*Math.PI/180)*Math.cos(c*Math.PI/180)*Math.sin(dLon/2)**2;
+ return R*2*Math.atan2(Math.sqrt(x),Math.sqrt(1-x));
+}
+
+/* ===== LOGIN ===== */
+function doLogin(){
+ const u=user.value.trim(), p=pass.value.trim();
+ if(u===ADMIN.user && p===ADMIN.pass){
+  localStorage.setItem("role","admin");
+  showAdmin(); return;
+ }
+ const m=mahasiswa.find(x=>x.nim===u && x.pass===p);
+ if(m){
+  localStorage.setItem("role","mhs");
+  localStorage.setItem("nim",m.nim);
+  showMhs();
+ } else msg.innerHTML="<p class='error'>Login gagal</p>";
+}
+
+/* ===== MAHASISWA ===== */
+function showMhs(){
+ loginCard.style.display="none";
+ adminCard.style.display="none";
+ mhsCard.style.display="block";
+ const m=mahasiswa.find(x=>x.nim===localStorage.nim);
+ welcome.innerText="Halo "+m.nama;
+ navigator.mediaDevices.getUserMedia({video:true})
+ .then(s=>video.srcObject=s)
+ .catch(()=>alert("Izin kamera ditolak"));
+}
+
+function ambilFoto(){
+ canvas.width=video.videoWidth;
+ canvas.height=video.videoHeight;
+ canvas.getContext("2d").drawImage(video,0,0);
+ foto=canvas.toDataURL("image/jpeg",0.8);
+ alert("Foto berhasil diambil");
+}
+
+function absen(){
+ if(!foto) return info.innerHTML="<p class='error'>Ambil foto dulu</p>";
+ navigator.geolocation.getCurrentPosition(p=>{
+ const lat=p.coords.latitude, lon=p.coords.longitude;
+ const jarak=hitungJarak(lat,lon,KAMPUS_LAT,KAMPUS_LON);
+ if(jarak>RADIUS_KAMPUS)
+  return info.innerHTML="<p class='error'>Di luar radius kampus</p>";
+
+ const nim=localStorage.nim;
+ const m=mahasiswa.find(x=>x.nim===nim);
+ const tgl=tanggalHariIni();
+
+ db.ref(`absensi/${tgl}/${nim}`).set({
+  nim:nim,
+  nama:m.nama,
+  foto:foto,
+  jam:jamSekarang(),
+  lokasi:lat+", "+lon,
+  jarak:Math.round(jarak)+" m",
+  timestamp:Date.now()
+ },()=>{
+  info.innerHTML="<p class='success'>Absen berhasil</p>";
+  foto="";
+ });
+ });
+}
+
+/* ===== ADMIN ===== */
+function showAdmin(){
+ loginCard.style.display="none";
+ mhsCard.style.display="none";
+ adminCard.style.display="block";
+ filterTanggal.value=tanggalHariIni();
+ updateGrafikPerTanggal();
+}
+
+function updateGrafikPerTanggal(){
+ const t=filterTanggal.value;
+ db.ref("absensi/"+t).once("value").then(s=>{
+ const hadir=s.numChildren();
+ const belum=mahasiswa.length-hadir;
+
+ if(window.chartTgl) chartTgl.destroy();
+ chartTgl=new Chart(grafikAbsensiPerTanggal,{
+  type:"bar",
+  data:{
+   labels:["Hadir","Belum"],
+   datasets:[{
+    data:[hadir,belum],
+    backgroundColor:["#2ecc71","#e74c3c"]
+   }]
+  }
+ });
+ tampilRekap(t);
+ });
+}
+
+function tampilRekap(t){
+ db.ref("absensi/"+t).once("value").then(s=>{
+ let h="<table><tr><th>Nama</th><th>Foto</th><th>Jam</th></tr>";
+ s.forEach(d=>{
+ const x=d.val();
+ h+=`<tr>
+ <td>${x.nama}</td>
+ <td><img src="${x.foto}"></td>
+ <td>${x.jam}</td>
+ </tr>`;
+ });
+ h+="</table>";
+ rekap.innerHTML=h;
+ });
+}
+
+/* ===== LOGOUT ===== */
+function logout(){
+ localStorage.clear();
+ location.reload();
+}
+
+/* ===== AUTO LOGIN ===== */
+if(localStorage.role==="admin") showAdmin();
+if(localStorage.role==="mhs") showMhs();
+</script>
+
+</body>
+</html>
